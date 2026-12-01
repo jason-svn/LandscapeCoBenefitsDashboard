@@ -264,19 +264,24 @@ panel says so and its tables still work; without WebGL likewise.
   change with the growth-year slider. The info card adds the element's value
   and band. On a phone the legend starts folded to its title.
 - **Meadow shade** (added by LIM's Meadow Shade Study; no schema change). The
-  study's **Write to dashboard JSON** adds a "Meadow shade (21 June)" choice to
-  **Colour by**, which bands each studied planting area by the share of its
-  area shaded for at least the threshold share of the daylight (default 30%),
-  and a root `shade` object: the study's settings, location and sun, each
-  area's figures (mean shade and sun hours, share and area over the
-  threshold) and `areas[].grid`, one byte per test point (base64, row by row
-  from `origin`, relative to `scene.origin` like the floors; 0–100 = percent
-  of the daylight in shade, 255 = no point). With that choice picked, the
-  **Shade heat map** switch (on by default) draws every point on its planting
+  study runs for every scheme (and the existing site) you tick, and **Write to
+  dashboard JSON** adds one "Meadow shade (21 June)" choice to **Colour by**.
+  It follows the scheme shown: each studied planting area is banded by the
+  share of its area shaded for at least the threshold share of the daylight
+  (default 30%), and a scheme that wasn't studied shows no bands. The colouring
+  holds every scheme's result in `byScenario` (keyed by the scenario's
+  `designOption`, the scheme's name) and the default scheme's in its plain
+  `floors`. A root `shade` object holds the study's settings, location and sun
+  and, per scenario (`shade.scenarios[]`), each area's figures (mean shade and
+  sun hours, share and area over the threshold) and `areas[].grid`, one byte per
+  test point (base64, row by row from `origin`, relative to `scene.origin` like
+  the floors; 0–100 = percent of the daylight in shade, 255 = no point; left out
+  for an area no tree shades). With that choice picked, the **Shade heat map**
+  switch (on by default) draws every point of the scheme shown on its planting
   area, light (sunny) to dark violet (shaded all day), following slopes; the
   legend adds the ramp, and the info card adds the area's mean shade and sun
-  hours. Only trees cast shade; the sun is the solstice's, from the project's
-  location.
+  hours. Only trees cast shade, as modelled now (the growth-year slider doesn't
+  change it); the sun is the solstice's, from the project's location.
 - **Highlight.** With the panel's **Highlight** switch on (the default,
   remembered in the browser), the tree or planting area under the pointer
   lights up, and the one you click stays highlighted — an orange crown and a

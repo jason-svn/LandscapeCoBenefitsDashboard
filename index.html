@@ -382,6 +382,9 @@
   .site3d-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 5px 10px; border: 1px solid var(--border);
     border-radius: 8px; background: var(--surface-2); color: var(--text-secondary); cursor: pointer; user-select: none; }
   .site3d-toggle input { margin: 0; accent-color: var(--brand-700); }
+  .site3d-toggle[hidden] { display: none; }
+  .site3d-legend .ramp { height: 10px; margin: 6px 4px 2px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.18); }
+  .site3d-legend .ramp-labels { display: flex; justify-content: space-between; margin: 0 4px; font-size: 10px; color: var(--text-muted); }
   .site3d-overlay { position: absolute; left: 10px; bottom: 10px; right: 10px; font-size: 11px; color: var(--text-muted); pointer-events: none; }
   .site3d-overlay span { background: color-mix(in srgb, var(--surface-2) 88%, transparent); border-radius: 6px; padding: 3px 8px; }
   .site3d-card { position: absolute; left: 10px; top: 52px; max-width: min(270px, calc(100% - 20px)); background: var(--surface-2);
@@ -590,6 +593,7 @@
             <label class="site3d-colour" id="site3dColourWrap" hidden title="Colour the trees and planting areas by a benefit, or as one of the model's Revit views does">Colour by
               <select id="site3dColour"><option value="">Species &amp; landscape type</option></select></label>
             <label class="site3d-toggle" title="Highlight the tree or planting area under the pointer, and the one you click"><input type="checkbox" id="site3dHighlight" checked> Highlight</label>
+            <label class="site3d-toggle" id="site3dShadeWrap" hidden title="Draw the shade study's test points as a heat map on each meadow: how much of the daylight each point is in shade"><input type="checkbox" id="site3dShadeGrid" checked> Shade heat map</label>
             <button class="btn site3d-reset" id="site3dReset" type="button">Reset view</button>
           </div>
           <div class="site3d-legend" id="site3dLegend" hidden></div>
@@ -2764,8 +2768,27 @@
     select.value = site.colour;
   }
 
+  // The shade study (the "shade" section LIM's Meadow Shade Study adds to an export): its "Meadow shade"
+  // colouring bands each studied planting area; its test-point grids draw as a heat map on top.
+  /** The heat map's ramp, percent of the daylight in shade → colour: the colouring's own band colours, light (sunny) to dark. */
+  const SHADE_STOPS = [[0, '#efe9f7'], [25, '#cdbde6'], [50, '#a58ccf'], [75, '#7a58b3'], [100, '#4a2d83']];
+  const shadeStudy = () => (state.data && state.data.shade && Array.isArray(state.data.shade.areas) ? state.data.shade : null);
+  const shadeSchemeActive = () => { const s = activeScheme(); return !!(s && s.name.startsWith('Meadow shade') && shadeStudy()); };
+  const shadeRampHtml = () =>
+    `<div class="ramp" style="background:linear-gradient(90deg,${SHADE_STOPS.map(([p, c]) => `${c} ${p}%`).join(',')})"></div>` +
+    '<div class="ramp-labels"><span>sunny</span><span>shaded all day</span></div>' +
+    "<div class=\"hint\">Heat map: each test point's share of the daylight in shade</div>";
+  /** A planting area's shade figures as an info card line ('' when it wasn't studied). */
+  function shadeLine(f) {
+    const study = shadeStudy();
+    const area = study && study.areas.find(a => a.id === f.id);
+    if (!area || !area.points) return '';
+    return `<br><span class="k">Shade</span> ${fixed(area.meanShadedPercent, 0)}% of the day on average · ${fixed(area.meanSunHours, 1)} h of sun · ` +
+      `${fixed(area.shadedOverThresholdPercent, 0)}% of the area shaded ${fixed(study.settings.shadedThresholdPercent, 0)}%+ of the day`;
+  }
+
   /** The legend of the scheme in use: each entry's colour and how many of the scenario's elements take it; click to show only those. */
-  function renderLegend(scheme, counts, none) {
+  function renderLegend(scheme, counts, none, heat) {
     const host = $('site3dLegend');
     host.hidden = !scheme;
     if (!scheme) { host.innerHTML = ''; return; }
@@ -2778,6 +2801,7 @@
         return `<button type="button" data-rule="${r.rule}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${escapeAttr(r.title)}">` +
           `<span class="sw" style="background:${escapeAttr(r.colour)}"></span><span class="t">${escapeAttr(r.label)}</span><span class="n">${fixed(r.n, 0)}</span></button>`;
       }).join('') +
+      (heat ? shadeRampHtml() : '') +
       `<div class="hint">${site.bandSel.size ? '<span class="reset" role="button" tabindex="0" data-reset>Show all</span>' : 'Click to show only a band · Shift+click: range'}</div></div>`;
     host.classList.toggle('filtered', site.bandSel.size > 0);
     host.classList.toggle('collapsed', site.legendCollapsed);
@@ -3063,6 +3087,7 @@
     try { localStorage.setItem('lim.site3d.colour', site.colour); } catch { /* not remembered */ }
     refreshSiteFilter();
   });
+  $('site3dShadeGrid').addEventListener('change', () => { if (site.viewer) site.viewer.recolor(); });
   const legend = $('site3dLegend');
   legend.addEventListener('mousedown', (e) => { if (e.shiftKey && e.target.closest('[data-rule]')) e.preventDefault(); });
   // A phone-sized 3D view starts with the legend folded to its title, so it doesn't cover the site.
@@ -3285,6 +3310,7 @@
 
     function build(scene) {
       hovered = picked = null;
+      clearShade();
       floorMeshes.forEach(mesh => { if (mesh) { scene3.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); } });
       if (trunks) { scene3.remove(trunks, crowns); trunks.dispose(); crowns.dispose(); }
       box = new THREE.Box3();
@@ -3365,6 +3391,109 @@
       render();
     }
 
+    // The shade heat map: each studied planting area's top faces again, textured with its grid of test
+    // points (shade.areas[].grid), so it follows slopes and holes. Built on first use and kept until
+    // another file or scene replaces it.
+    let shadeMeshes = new Map(); // scene floor index -> its overlay
+    let shadeFor = null;         // the study the overlays were built from
+
+    function clearShade() {
+      for (const mesh of shadeMeshes.values()) {
+        scene3.remove(mesh);
+        mesh.geometry.dispose();
+        mesh.material.map.dispose();
+        mesh.material.dispose();
+      }
+      shadeMeshes = new Map();
+      shadeFor = null;
+    }
+
+    /** One texel per test point: its share of the day in shade as a colour from the ramp, transparent where the area has no point. */
+    function shadeTexture(area) {
+      const { nx, ny, values } = area.grid;
+      const bytes = Uint8Array.from(atob(values), (ch) => ch.charCodeAt(0));
+      if (!(nx > 0 && ny > 0) || bytes.length < nx * ny) return null;
+      const w = Math.min(nx, 4096), h = Math.min(ny, 4096);
+      const hexToRgb = (hex) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+      const lut = Array.from({ length: 101 }, (_, v) => {
+        let k = 1;
+        while (k < SHADE_STOPS.length - 1 && v > SHADE_STOPS[k][0]) k++;
+        const [p0, c0] = SHADE_STOPS[k - 1], [p1, c1] = SHADE_STOPS[k];
+        const t = (v - p0) / (p1 - p0), a = hexToRgb(c0), b = hexToRgb(c1);
+        return a.map((x, i) => Math.round(x + (b[i] - x) * t));
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const context = canvas.getContext('2d');
+      const image = context.createImageData(w, h);
+      for (let y = 0; y < h; y++) {
+        const row = Math.min(ny - 1, Math.floor(y * ny / h)) * nx;
+        for (let x = 0; x < w; x++) {
+          const v = bytes[row + Math.min(nx - 1, Math.floor(x * nx / w))];
+          const o = (y * w + x) * 4;
+          if (v > 100) continue; // 255: no test point here, left transparent
+          [image.data[o], image.data[o + 1], image.data[o + 2]] = lut[v];
+          image.data[o + 3] = 235;
+        }
+      }
+      context.putImageData(image, 0, 0);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.flipY = false; // texture row 0 is the grid's first row (smallest y)
+      texture.generateMipmaps = false;
+      texture.magFilter = texture.minFilter = THREE.NearestFilter;
+      texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
+    }
+
+    function buildShadeMesh(f, area, study) {
+      const p = f.positions, g = study.settings && study.settings.gridSizeM, { nx, ny, origin } = area.grid;
+      if (!p || p.length < 9 || !f.indices || !(g > 0) || !Array.isArray(origin)) return null;
+      const texture = shadeTexture(area);
+      if (!texture) return null;
+      const positions = new Float32Array(p.length), uv = new Float32Array(p.length / 3 * 2);
+      for (let i = 0, j = 0; i < p.length; i += 3, j += 2) {
+        positions[i] = p[i]; positions[i + 1] = p[i + 2]; positions[i + 2] = -p[i + 1];
+        uv[j] = (p[i] - origin[0]) / (nx * g);
+        uv[j + 1] = (p[i + 1] - origin[1]) / (ny * g);
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      geometry.setIndex(Array.from(f.indices));
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, depthWrite: false }));
+      mesh.renderOrder = 1;
+      return mesh;
+    }
+
+    /** Shows the heat map on the planting areas that are shown, when the shade colouring is chosen and the toggle is on; true when it's on. */
+    function updateShade(scene) {
+      const study = shadeStudy();
+      const available = shadeSchemeActive();
+      $('site3dShadeWrap').hidden = !available;
+      if (shadeFor && shadeFor !== study) clearShade();
+      if (!available || !$('site3dShadeGrid').checked) {
+        shadeMeshes.forEach((mesh) => { mesh.visible = false; });
+        return false;
+      }
+      shadeFor = study;
+      const byId = new Map(study.areas.filter(a => a.grid && a.grid.values).map(a => [a.id, a]));
+      floorMeshes.forEach((mesh, i) => {
+        const f = scene.floors[i], area = f && byId.get(f.id);
+        if (!mesh || !area) return;
+        let overlay = shadeMeshes.get(i);
+        if (!overlay) {
+          overlay = buildShadeMesh(f, area, study);
+          if (!overlay) return;
+          scene3.add(overlay);
+          shadeMeshes.set(i, overlay);
+        }
+        overlay.visible = mesh.visible;
+      });
+      return true;
+    }
+
     function show(cur) {
       unpaint();
       if (cur.scene !== built) build(cur.scene);
@@ -3385,10 +3514,11 @@
         mesh.material.color.set(rule == null ? floorColor(scene.floors[i]) : rule >= 0 ? scheme.rules[rule].colour : NO_RULE_COLOR);
         if (mesh.visible) floorsShown++;
       });
+      const heat = updateShade(scene);
       const listedTrees = treeIdx.filter(i => site.speciesSel.size === 0 || site.speciesSel.has(treeKey(scene.trees[i])));
       listedTrees.forEach(i => tally(ruleOf(scheme, 'tree', i)));
       shown = listedTrees.filter(i => passesBands(scheme, 'tree', i));
-      renderLegend(scheme, counts, none);
+      renderLegend(scheme, counts, none, heat);
       const matrix = new THREE.Matrix4(), rotation = new THREE.Quaternion(), scale = new THREE.Vector3(), color = new THREE.Color();
       const speciesColors = new Map();
       const colors = new Map();
@@ -3473,7 +3603,7 @@
         `<span class="k">Type</span> ${escapeAttr(f.type || '—')}<br>` +
         `<span class="k">Area</span> ${fixed(f.areaM2, 0)} m²${f.holes ? ` · ${fixed(f.holes, 0)} hole${f.holes === 1 ? '' : 's'}` : ''}<br>` +
         `<span class="k">Phase</span> ${escapeAttr(PHASE_TEXT[f.phaseRole] || f.phaseRole || '—')}<br>` +
-        `<span class="k">Option</span> ${option(f.designOption)}` + schemeLine('floor', el.index);
+        `<span class="k">Option</span> ${option(f.designOption)}` + schemeLine('floor', el.index) + shadeLine(f);
     }
 
     let hoverFrame = 0, lastMove = null;

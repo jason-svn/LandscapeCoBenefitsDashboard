@@ -275,7 +275,7 @@ panel says so and its tables still work; without WebGL likewise.
   and, per scenario (`shade.scenarios[]`), each area's figures (mean shade and
   sun hours, share and area over the threshold) and `areas[].grid`, one byte per
   test point (base64, row by row from `origin`, relative to `scene.origin` like
-  the floors; 0–100 = percent of the daylight in shade, 255 = no point; left out
+  the floors; 0–100 = percent of the daylight in shade, 255 = no point; run-length encoded when `encoding` is `rle`, pairs of value and run length that expand to one byte per point; left out
   for an area no tree shades). With that choice picked, the **Shade heat map**
   switch (on by default) draws every point of the scheme shown on its planting
   area, light (sunny) to dark violet (shaded all day), following slopes; the

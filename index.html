@@ -2793,7 +2793,7 @@
     const raw = state.data && state.data.shade;
     if (shadeNormalised.raw !== raw) {
       shadeNormalised = { raw, study: !raw ? null : Array.isArray(raw.scenarios) ? raw
-        : Array.isArray(raw.areas) ? { ...raw, scenarios: [{ name: raw.scenario || '', areas: raw.areas }] } : null };
+        : Array.isArray(raw.areas) ? { ...raw, scenarios: [{ name: raw.scenario || '', areas: raw.areas 
     }
     return shadeNormalised.study;
   }

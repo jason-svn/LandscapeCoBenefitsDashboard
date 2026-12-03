@@ -593,7 +593,7 @@
             <label class="site3d-colour" id="site3dColourWrap" hidden title="Colour the trees and planting areas by a benefit, or as one of the model's Revit views does">Colour by
               <select id="site3dColour"><option value="">Species &amp; landscape type</option></select></label>
             <label class="site3d-toggle" title="Highlight the tree or planting area under the pointer, and the one you click"><input type="checkbox" id="site3dHighlight" checked> Highlight</label>
-            <label class="site3d-toggle" id="site3dShadeWrap" hidden title="Draw the shade study's test points as a heat map on each meadow: how much of the daylight each point is in shade"><input type="checkbox" id="site3dShadeGrid" checked> Shade heat map</label>
+            <label class="site3d-toggle" id="site3dShadeWrap" hidden title="Draw the study's grid as a heat map on each floor: how much of the daylight each point is in shade, or the comfort sensors' UTCI"><input type="checkbox" id="site3dShadeGrid" checked> <span id="site3dShadeLabel">Heat map</span></label>
             <button class="btn site3d-reset" id="site3dReset" type="button">Reset view</button>
           </div>
           <div class="site3d-legend" id="site3dLegend" hidden></div>
@@ -2803,11 +2803,74 @@
     const key = site.current ? scenarioKey(site.current.scenario) : '';
     return study.scenarios.find(s => s.name === key) || (study.scenarios.length === 1 ? study.scenarios[0] : null);
   }
-  const shadeSchemeActive = () => { const s = activeScheme(); return !!(s && s.name.startsWith('Meadow shade') && shadeStudy()); };
-  const shadeRampHtml = (entry = shadeScenario()) =>
-    `<div class="ramp" style="background:linear-gradient(90deg,${SHADE_STOPS.map(([p, c]) => `${c} ${p}%`).join(',')})"></div>` +
-    '<div class="ramp-labels"><span>sunny</span><span>shaded all day</span></div>' +
-    `<div class="hint">Heat map${entry && entry.name ? ' · ' + escapeAttr(entry.name) : ''}: each test point's share of the daylight in shade</div>`;
+  /** The export's comfort section (LIM's Outdoor Comfort study: UTCI by sensor), or null without one. */
+  let comfortNormalised = { raw: null, study: null };
+  function comfortStudy() {
+    const raw = state.data && state.data.comfort;
+    if (comfortNormalised.raw !== raw) {
+      comfortNormalised = { raw, study: raw && Array.isArray(raw.scenarios) && raw.layers ? raw : null };
+    }
+    return comfortNormalised.study;
+  }
+  /**
+   * The heat map the colouring in use draws, or null for none: the shade study's (a "Meadow shade" colouring) or one layer of the comfort
+   * study (a colouring with `heat: { study: 'comfort', layer }`). `def` says how a raster byte becomes a colour (value = byte / scale + offset,
+   * then the ramp); `grid(area)` gives an area's grid for this map ({ nx, ny, origin, size, values, encoding }), or null when it has none.
+   */
+  function heatSource() {
+    const scheme = activeScheme();
+    if (!scheme) return null;
+    if (scheme.heat && scheme.heat.study === 'comfort') {
+      const study = comfortStudy(), layerId = scheme.heat.layer, layer = study && study.layers && study.layers[layerId];
+      if (!layer) return null;
+      return {
+        kind: 'comfort', key: `comfort:${layerId}`, study, entry: shadeScenario(study),
+        def: { scale: layer.scale || 1, offset: layer.offset || 0, ramp: layer.ramp },
+        title: layer.title, unit: layer.unit, names: layer.names,
+        grid: (area) => {
+          const g = area.grid, l = g && g.layers && g.layers[layerId];
+          return l && l.values ? { nx: g.nx, ny: g.ny, origin: g.origin, size: g.size || (study.settings && study.settings.gridSizeM), values: l.values, encoding: l.encoding } : null;
+        }
+      };
+    }
+    if (scheme.name.startsWith('Meadow shade') && shadeStudy()) {
+      const study = shadeStudy();
+      return {
+        kind: 'shade', key: 'shade', study, entry: shadeScenario(study),
+        def: { scale: 1, offset: 0, ramp: { type: 'continuous', stops: SHADE_STOPS } },
+        title: "each test point's share of the daylight in shade", left: 'sunny', right: 'shaded all day',
+        grid: (area) => area.grid && area.grid.values
+          ? { nx: area.grid.nx, ny: area.grid.ny, origin: area.grid.origin, size: study.settings && study.settings.gridSizeM, values: area.grid.values, encoding: area.grid.encoding }
+          : null
+      };
+    }
+    return null;
+  }
+  /** The legend's colour ramp for a heat map, with its end labels and what it shows. */
+  function heatRampHtml(src = heatSource()) {
+    if (!src || !src.entry) return '';
+    const { ramp } = src.def, stops = ramp.stops, first = stops[0][0], last = stops[stops.length - 1][0], span = (last - first) || 1;
+    const gradient = ramp.type === 'steps'
+      ? stops.map(([, c], i) => `${c} ${(100 * i / stops.length).toFixed(2)}% ${(100 * (i + 1) / stops.length).toFixed(2)}%`).join(',')
+      : stops.map(([v, c]) => `${c} ${(100 * (v - first) / span).toFixed(2)}%`).join(',');
+    const unit = src.unit && src.unit !== 'category' ? ` ${src.unit}` : '';
+    const left = src.left || (src.names ? src.names[0] : `${fixed(first, 0)}${unit}`);
+    const right = src.right || (src.names ? src.names[src.names.length - 1] : `${fixed(last, 0)}+${unit}`);
+    return `<div class="ramp" style="background:linear-gradient(90deg,${gradient})"></div>` +
+      `<div class="ramp-labels"><span>${escapeAttr(left)}</span><span>${escapeAttr(right)}</span></div>` +
+      `<div class="hint">Heat map${src.entry.name ? ' · ' + escapeAttr(src.entry.name) : ''}: ${escapeAttr(src.title)}</div>`;
+  }
+  /** A floor's outdoor comfort figures as an info card line ('' when it wasn't simulated). */
+  function comfortLine(f) {
+    const study = comfortStudy();
+    const entry = study && shadeScenario(study);
+    const area = entry && entry.areas.find(a => a.id === f.id);
+    if (!area || !area.sensors) return '';
+    const names = study.layers && study.layers.categoryMax && study.layers.categoryMax.names;
+    return `<br><span class="k">Comfort</span> mean peak UTCI ${fixed(area.utciMaxMean, 1)} °C · highest ${fixed(area.utciMaxHighest, 1)} °C` +
+      `${names ? ' · worst: ' + escapeAttr(String(names[(area.categoryPeak || 0) + 5]).toLowerCase()) : ''} · ` +
+      `${fixed(area.heatStressPercentMean, 0)}% of the hot week under heat stress`;
+  }
   /** A planting area's shade figures as an info card line ('' when it wasn't studied). */
   function shadeLine(f) {
     const study = shadeStudy();
@@ -2832,7 +2895,7 @@
         return `<button type="button" data-rule="${r.rule}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${escapeAttr(r.title)}">` +
           `<span class="sw" style="background:${escapeAttr(r.colour)}"></span><span class="t">${escapeAttr(r.label)}</span><span class="n">${fixed(r.n, 0)}</span></button>`;
       }).join('') +
-      (heat && shadeScenario() ? shadeRampHtml() : '') +
+      (heat ? heatRampHtml() : '') +
       `<div class="hint">${site.bandSel.size ? '<span class="reset" role="button" tabindex="0" data-reset>Show all</span>' : 'Click to show only a band · Shift+click: range'}</div></div>`;
     host.classList.toggle('filtered', site.bandSel.size > 0);
     host.classList.toggle('collapsed', site.legendCollapsed);
@@ -3341,7 +3404,7 @@
 
     function build(scene) {
       hovered = picked = null;
-      clearShade();
+      clearHeat();
       floorMeshes.forEach(mesh => { if (mesh) { scene3.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); } });
       if (trunks) { scene3.remove(trunks, crowns); trunks.dispose(); crowns.dispose(); }
       box = new THREE.Box3();
@@ -3422,28 +3485,45 @@
       render();
     }
 
-    // The shade heat map: each studied planting area's top faces again, textured with its grid of test
-    // points (shade.areas[].grid), so it follows slopes and holes. Built on first use and kept until
-    // another file or scene replaces it.
-    let shadeMeshes = new Map(); // `${scenario name}#${scene floor index}` -> its overlay (a scheme has its own grids)
-    let shadeFor = null;         // the study the overlays were built from
+    // The heat map: each studied planting area's top faces again, textured with its grid of values (the shade study's test points, or one layer
+    // of the comfort study's sensors), so it follows slopes and holes. Built on first use and kept until another file or scene replaces it;
+    // every scheme and layer has its own grids.
+    let heatMeshes = new Map(); // `${map}|${scenario name}#${scene floor index}` -> its overlay
+    let heatData = null;        // the export the overlays were built from
 
-    function clearShade() {
-      for (const mesh of shadeMeshes.values()) {
+    function clearHeat() {
+      for (const mesh of heatMeshes.values()) {
         scene3.remove(mesh);
         mesh.geometry.dispose();
         mesh.material.map.dispose();
         mesh.material.dispose();
       }
-      shadeMeshes = new Map();
-      shadeFor = null;
+      heatMeshes = new Map();
     }
 
-    /** One texel per test point: its share of the day in shade as a colour from the ramp, transparent where the area has no point. */
-    function shadeTexture(area) {
-      const { nx, ny, values } = area.grid;
+    const hexToRgb = (hex) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+    /** The colour of a value on a ramp: blended between its stops ("continuous"), or the stop it has reached ("steps"). */
+    function rampRgb(ramp, v) {
+      const stops = ramp.stops;
+      if (ramp.type === 'steps') {
+        let pick = stops[0];
+        for (const stop of stops) if (v >= stop[0] - 1e-9) pick = stop;
+        return hexToRgb(pick[1]);
+      }
+      if (v <= stops[0][0]) return hexToRgb(stops[0][1]);
+      if (v >= stops[stops.length - 1][0]) return hexToRgb(stops[stops.length - 1][1]);
+      let k = 1;
+      while (v > stops[k][0]) k++;
+      const [p0, c0] = stops[k - 1], [p1, c1] = stops[k];
+      const t = (v - p0) / (p1 - p0), a = hexToRgb(c0), b = hexToRgb(c1);
+      return a.map((x, i) => Math.round(x + (b[i] - x) * t));
+    }
+
+    /** One texel per grid square: its value as a colour from the ramp, transparent where the area has no point. */
+    function heatTexture(grid, def) {
+      const { nx, ny, values } = grid;
       let bytes = Uint8Array.from(atob(values), (ch) => ch.charCodeAt(0));
-      if (area.grid.encoding === 'rle') { // pairs of (value, run length), expanding to one byte per test point
+      if (grid.encoding === 'rle') { // pairs of (value, run length), expanding to one byte per grid square
         const raw = new Uint8Array(nx > 0 && ny > 0 ? nx * ny : 0);
         let at = 0;
         for (let i = 0; i + 1 < bytes.length && at < raw.length; i += 2) {
@@ -3455,14 +3535,7 @@
       }
       if (!(nx > 0 && ny > 0) || bytes.length < nx * ny) return null;
       const w = Math.min(nx, 4096), h = Math.min(ny, 4096);
-      const hexToRgb = (hex) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-      const lut = Array.from({ length: 101 }, (_, v) => {
-        let k = 1;
-        while (k < SHADE_STOPS.length - 1 && v > SHADE_STOPS[k][0]) k++;
-        const [p0, c0] = SHADE_STOPS[k - 1], [p1, c1] = SHADE_STOPS[k];
-        const t = (v - p0) / (p1 - p0), a = hexToRgb(c0), b = hexToRgb(c1);
-        return a.map((x, i) => Math.round(x + (b[i] - x) * t));
-      });
+      const lut = Array.from({ length: 255 }, (_, b) => rampRgb(def.ramp, b / def.scale + def.offset));
       const canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
@@ -3471,10 +3544,10 @@
       for (let y = 0; y < h; y++) {
         const row = Math.min(ny - 1, Math.floor(y * ny / h)) * nx;
         for (let x = 0; x < w; x++) {
-          const v = bytes[row + Math.min(nx - 1, Math.floor(x * nx / w))];
+          const b = bytes[row + Math.min(nx - 1, Math.floor(x * nx / w))];
           const o = (y * w + x) * 4;
-          if (v > 100) continue; // 255: no test point here, left transparent
-          [image.data[o], image.data[o + 1], image.data[o + 2]] = lut[v];
+          if (b === 255) continue; // no point here, left transparent
+          [image.data[o], image.data[o + 1], image.data[o + 2]] = lut[b];
           image.data[o + 3] = 235;
         }
       }
@@ -3487,10 +3560,10 @@
       return texture;
     }
 
-    function buildShadeMesh(f, area, study) {
-      const p = f.positions, g = study.settings && study.settings.gridSizeM, { nx, ny, origin } = area.grid;
+    function buildHeatMesh(f, grid, def) {
+      const p = f.positions, g = grid.size, { nx, ny, origin } = grid;
       if (!p || p.length < 9 || !f.indices || !(g > 0) || !Array.isArray(origin)) return null;
-      const texture = shadeTexture(area);
+      const texture = heatTexture(grid, def);
       if (!texture) return null;
       const positions = new Float32Array(p.length), uv = new Float32Array(p.length / 3 * 2);
       for (let i = 0, j = 0; i < p.length; i += 3, j += 2) {
@@ -3508,30 +3581,25 @@
       return mesh;
     }
 
-    /** Shows the heat map on the planting areas that are shown, when the shade colouring is chosen and the toggle is on; true when it's on. */
-    function updateShade(scene) {
-      const study = shadeStudy();
-      const available = shadeSchemeActive();
-      const entry = available ? shadeScenario(study) : null;
-      $('site3dShadeWrap').hidden = !available;
-      if (shadeFor && shadeFor !== study) clearShade();
-      if (!available || !$('site3dShadeGrid').checked) {
-        shadeMeshes.forEach((mesh) => { mesh.visible = false; });
-        return false;
-      }
-      shadeFor = study;
-      shadeMeshes.forEach((mesh) => { mesh.visible = false; }); // the other schemes' overlays stay built, hidden
-      const byId = new Map(((entry && entry.areas) || []).filter(a => a.grid && a.grid.values).map(a => [a.id, a]));
+    /** Shows the heat map on the floors that are shown, when a colouring with one is chosen and the toggle is on; true when it's on. */
+    function updateHeat(scene) {
+      const src = heatSource();
+      $('site3dShadeWrap').hidden = !src;
+      if (src) $('site3dShadeLabel').textContent = src.kind === 'comfort' ? 'Comfort heat map' : 'Shade heat map';
+      if (heatData !== state.data) { clearHeat(); heatData = state.data; }
+      heatMeshes.forEach((mesh) => { mesh.visible = false; }); // other schemes' and layers' overlays stay built, hidden
+      if (!src || !$('site3dShadeGrid').checked) return false;
+      const byId = new Map(((src.entry && src.entry.areas) || []).map(a => [a.id, a]));
       floorMeshes.forEach((mesh, i) => {
-        const f = scene.floors[i], area = f && byId.get(f.id);
-        if (!mesh || !area) return;
-        const meshKey = `${entry ? entry.name : ''}#${i}`;
-        let overlay = shadeMeshes.get(meshKey);
+        const f = scene.floors[i], area = f && byId.get(f.id), grid = area && src.grid(area);
+        if (!mesh || !grid) return;
+        const key = `${src.key}|${src.entry ? src.entry.name : ''}#${i}`;
+        let overlay = heatMeshes.get(key);
         if (!overlay) {
-          overlay = buildShadeMesh(f, area, study);
+          overlay = buildHeatMesh(f, grid, src.def);
           if (!overlay) return;
           scene3.add(overlay);
-          shadeMeshes.set(meshKey, overlay);
+          heatMeshes.set(key, overlay);
         }
         overlay.visible = mesh.visible;
       });
@@ -3558,7 +3626,7 @@
         mesh.material.color.set(rule == null ? floorColor(scene.floors[i]) : rule >= 0 ? scheme.rules[rule].colour : NO_RULE_COLOR);
         if (mesh.visible) floorsShown++;
       });
-      const heat = updateShade(scene);
+      const heat = updateHeat(scene);
       const listedTrees = treeIdx.filter(i => site.speciesSel.size === 0 || site.speciesSel.has(treeKey(scene.trees[i])));
       listedTrees.forEach(i => tally(ruleOf(scheme, 'tree', i)));
       shown = listedTrees.filter(i => passesBands(scheme, 'tree', i));
@@ -3647,7 +3715,7 @@
         `<span class="k">Type</span> ${escapeAttr(f.type || '—')}<br>` +
         `<span class="k">Area</span> ${fixed(f.areaM2, 0)} m²${f.holes ? ` · ${fixed(f.holes, 0)} hole${f.holes === 1 ? '' : 's'}` : ''}<br>` +
         `<span class="k">Phase</span> ${escapeAttr(PHASE_TEXT[f.phaseRole] || f.phaseRole || '—')}<br>` +
-        `<span class="k">Option</span> ${option(f.designOption)}` + schemeLine('floor', el.index) + shadeLine(f);
+        `<span class="k">Option</span> ${option(f.designOption)}` + schemeLine('floor', el.index) + shadeLine(f) + comfortLine(f);
     }
 
     let hoverFrame = 0, lastMove = null;

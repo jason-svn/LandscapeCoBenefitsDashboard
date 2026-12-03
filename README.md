@@ -282,6 +282,31 @@ panel says so and its tables still work; without WebGL likewise.
   legend adds the ramp, and the info card adds the area's mean shade and sun
   hours. Only trees cast shade, as modelled now (the growth-year slider doesn't
   change it); the sun is the solstice's, from the project's location.
+- **Outdoor comfort** (added by LIM's Outdoor Comfort tool; no schema change). The tool simulates
+  outdoor thermal comfort with Ladybug Tools' UTCI comfort map (EnergyPlus surface temperatures,
+  Radiance view factors and sun) over the floors the user ticks, with the trees as shade, at a sensor
+  height of 1.5 m, for the extreme hot week of the weather file closest to the project. **Write to
+  dashboard JSON** adds two choices to **Colour by**, "Outdoor comfort · UTCI temperature" and
+  "Outdoor comfort · UTCI category". Each follows the scheme shown: a floor is banded by its sensors'
+  mean peak UTCI (temperature, banded by the UTCI thermal stress categories: below 9 °C cold stress,
+  9–26 °C no thermal stress, 26–28, 28–32, 32–38, 38–46 and 46 °C and above increasing heat stress)
+  or by its typical worst category (−5 extreme cold stress … +5 extreme heat stress), and a scheme
+  that wasn't simulated shows no bands. Each colouring holds every scheme's result in `byScenario`
+  (keyed by the scenario's `designOption`) and the default scheme's in its plain `floors`, and names
+  its heat map in `heat` (`{ "study": "comfort", "layer": "utciMax" }`). A root `comfort` object holds
+  the study (settings, weather file, location, the simulation's duration), `layers` (how a raster
+  byte is decoded and coloured: `value = byte / scale + offset`, then `ramp`: a continuous
+  blend or discrete steps; `names` for the category layer) and, per scenario (`comfort.scenarios[]`),
+  the hour-by-hour site results (`hourly`: mean and highest UTCI over all sensors, and the EPW's
+  air temperature) and every floor's figures plus `areas[].grid`: `nx`, `ny`, `size`, `origin`
+  (relative to `scene.origin` like the floors) and one raster per layer (`utciMax`, `utciMeanDay`,
+  `categoryMax`, `heatStressPercent`), base64 with one byte per grid square, row by row, 255 = no
+  sensor there, run-length encoded (`encoding: "rle"`) when that is smaller. With one of the two
+  colourings picked, the **Comfort heat map** switch (on by default) draws every sensor on its floor,
+  following slopes; the legend adds the ramp and the info card adds the floor's mean peak UTCI,
+  highest UTCI, worst category and share of the week under heat stress. Floors and trees take their
+  materials from constructions named in the run (a grassy lawn soil and Honeybee's default shade
+  for now), so the results change when those are replaced by Revit's materials.
 - **Highlight.** With the panel's **Highlight** switch on (the default,
   remembered in the browser), the tree or planting area under the pointer
   lights up, and the one you click stays highlighted — an orange crown and a

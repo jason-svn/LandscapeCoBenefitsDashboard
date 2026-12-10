@@ -430,6 +430,9 @@
   .lt-group.violet { color: var(--lane-violet-ink); }
   .lane-table .lane.green { background: var(--lane-green); }
   .lane-table .lane.blue { background: var(--lane-blue); }
+  /* A detail table whose lanes break (schema 18 laneBreaks): a gap row between blocks, and no divider on a block's top edge. */
+  .lane-table .lt-gap { height: 12px; }
+  .lane-table .lt-row.block-start .lt-cell, .lane-table .lt-summary.block-start .lt-cell { border-top-color: transparent; }
   .lane-table .lane.amber { background: var(--lane-amber); }
   .lane-table .lane.impact { background: var(--lane-impact); }
   .lt-group { grid-row: 1; text-align: center; font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase;
@@ -2281,7 +2284,8 @@
         return [el, key, 'site'];
       }),
       [$('bngHeadline'), 'BngNet', 'bng'],
-      ...Array.from(document.querySelectorAll('#bngStrip .stat-tile')).map((el, i) => [el, ['BngBaseline', 'BngPost', null, null, null, 'BngAttention'][i], 'bng'])
+      // LIM 1.20 puts baseline, post-intervention and net change in one table (BngNet), so the first two tiles open it too.
+      ...Array.from(document.querySelectorAll('#bngStrip .stat-tile')).map((el, i) => [el, ['BngNet', 'BngNet', null, null, null, 'BngAttention'][i], 'bng'])
     ];
     mappings.forEach(([el, key, section]) => {
       if (!el) return;
@@ -2871,6 +2875,20 @@
   function renderDetailLaneTable(host, table) {
     const lanes = table.lanes || [], columns = lanes.flatMap(l => l.columns || []);
     const rows = table.rows || [], allRows = table.total ? [...rows, table.total] : rows;
+    // Lanes that break (schema 18 `laneBreaks`: row indexes after which a gap opens; a total, when there is one,
+    // always stands apart) are one tinted block per run of rows instead of one tall layer; `subtotalRows` are bold.
+    const gapAfter = new Set(Array.isArray(table.laneBreaks) ? table.laneBreaks.filter(i => Number.isInteger(i) && i >= 0 && i < rows.length) : []);
+    if (gapAfter.size && table.total) gapAfter.add(rows.length - 1);
+    const boldRows = new Set(Array.isArray(table.subtotalRows) ? table.subtotalRows : []);
+    const gridRow = [], gaps = [];
+    allRows.forEach((_, n) => {
+      gridRow[n] = n + 3 + gaps.length;
+      if (gapAfter.has(n) && n < allRows.length - 1) gaps.push(gridRow[n] + 1);
+    });
+    const blocks = [];
+    let from = 1;
+    gaps.forEach(g => { blocks.push([from, g - 1]); from = g + 1; });
+    blocks.push([from, allRows.length ? gridRow[allRows.length - 1] : 2]);
     const at = (row, col) => `grid-row:${row};grid-column:${col}`;
     const safeColour = value => /^#[0-9a-f]{6}$/i.test(value || '') ? value : '';
     host.style.gridTemplateColumns = columns.map((c, i) => i === 0 ? 'minmax(150px, 1.7fr)' : 'minmax(80px, 1fr)').join(' ');
@@ -2880,7 +2898,7 @@
       const count = (lane.columns || []).length, color = (lane.colour || '').toLowerCase();
       const cls = ['green', 'blue', 'amber', 'grey', 'violet', 'teal'].includes(color) ? color : '';
       const range = `${offset + 1} / ${offset + count + 1}`;
-      if (count && cls) html += `<div class="lane ${cls}" style="grid-row:1 / span ${allRows.length + 2};grid-column:${range}"></div>`;
+      if (count && cls) blocks.forEach(([top, bottom]) => { html += `<div class="lane ${cls}" style="grid-row:${top} / ${bottom + 1};grid-column:${range}"></div>`; });
       if (count && lane.title) html += `<div class="lt-group ${cls}" style="${at(1, range)}">${escapeAttr(lane.title)}</div>`;
       offset += count;
     });
@@ -2889,7 +2907,10 @@
       html += `<div class="lt-head" style="${at(2, i + 1)};text-align:${align}">${escapeAttr(c.name || '')}<span class="u">${escapeAttr(c.unit || '')}</span></div>`;
     });
     allRows.forEach((row, n) => {
-      html += `<div class="${n >= rows.length ? 'lt-summary total' : 'lt-row'}">`;
+      const blockStart = n > 0 && gapAfter.has(n - 1);
+      if (blockStart) html += `<div class="lt-gap" style="grid-row:${gridRow[n] - 1};grid-column:1 / ${columns.length + 1}"></div>`;
+      const kind = n >= rows.length ? 'lt-summary total' : boldRows.has(n) ? 'lt-summary' : 'lt-row';
+      html += `<div class="${kind}${blockStart ? ' block-start' : ''}">`;
       columns.forEach((c, i) => {
         const look = (table.looks || [])[n]?.[i] || {}, bg = safeColour(look.background);
         const align = ['left', 'center', 'right'].includes(c.align) ? c.align : 'left';
@@ -2897,7 +2918,7 @@
           const color = safeColour(mark.colour) || 'currentColor';
           return `<span style="color:${color}">${phenoMark(mark.kind)}</span>`;
         }).join('');
-        html += `<div class="lt-cell" style="${at(n + 3, i + 1)};text-align:${align}${bg ? ';background:color-mix(in srgb, ' + bg + ' 18%, transparent)' : ''}"${look.toolTip ? ` title="${escapeAttr(look.toolTip)}"` : ''}>${marks}${escapeAttr(row[i] ?? '')}</div>`;
+        html += `<div class="lt-cell" style="${at(gridRow[n], i + 1)};text-align:${align}${bg ? ';background:color-mix(in srgb, ' + bg + ' 18%, transparent)' : ''}"${look.toolTip ? ` title="${escapeAttr(look.toolTip)}"` : ''}>${marks}${escapeAttr(row[i] ?? '')}</div>`;
       });
       html += '</div>';
     });

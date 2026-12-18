@@ -27,7 +27,11 @@ Near the bottom, a
 **growth-year selector** (for projects that model the same planted layout at
 different tree ages via Revit design options, e.g. 5/10/15/20/25 years) sits
 beside the translation cards — click any card to drive the growth bar/curve
-charts by that metric. With design scenarios, the growth curve draws every
+charts by that metric. Both charts follow **Annual / Lifetime** and
+**All / Trees / Planting areas**, so a bar and the corresponding point show
+the same value for the selected scenario and growth year. Annual values show a
+rate per year. Lifetime values show the cumulative benefit through that year.
+With design scenarios, the growth curve draws every
 scenario on one chart (the existing site as a grey dashed reference), with each
 scenario's value at the year being viewed underneath; click a point or a
 scenario to view it there.
@@ -72,7 +76,8 @@ is sent anywhere (see "3D site" below).
    header (scenario, growth year, period, per tree / m²) stays at the top as
    you scroll. Click a site card (canopy cover, native species, …) to open the
    table behind it (schema 14 or later), and use **All / Trees / Planting
-   areas** on the growth curve to split it.
+   areas** beside the growth curve to filter both growth charts. The
+   translation cards continue to show site totals.
 
 Don't have an export handy? Click **Load sample data** to preview the page with
 the bundled example (`sample-data/example-export.json`): a schema 16 export of

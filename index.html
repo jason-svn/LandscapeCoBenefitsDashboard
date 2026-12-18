@@ -266,6 +266,22 @@
   .bar-row .val { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 
   /* growth-over-time chart */
+  #growthBarHost { display: grid; grid-template-columns: minmax(42px, 120px) minmax(0, 1fr) max-content; gap: 4px 10px; }
+  .growth-bar-row {
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(42px, 120px) minmax(0, 1fr) 16ch;
+    grid-template-columns: subgrid;
+    width: 100%; margin: 0; padding: 3px 0; border: 0; background: none; color: inherit;
+    font-family: inherit; text-align: left; cursor: pointer;
+  }
+  .growth-bar-row .val { white-space: nowrap; }
+  .growth-bar-row .bar-fill { display: block; }
+  .growth-bar-row[aria-pressed="true"] .name { color: var(--text-primary); font-weight: 700; }
+  .growth-bar-row[aria-pressed="false"] .bar-fill { opacity: .55; }
+  @media (max-width: 520px) {
+    #growthBarHost { grid-template-columns: minmax(36px, 58px) minmax(0, 1fr) max-content; }
+    .growth-bar-row { grid-template-columns: minmax(36px, 58px) minmax(0, 1fr) 16ch; grid-template-columns: subgrid; }
+  }
   .growth-chart-wrap { margin-top: 4px; }
   .growth-svg { width: 100%; height: auto; display: block; }
   .growth-legend { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; font-size: 13px; }
@@ -797,7 +813,7 @@
       <div class="panel-head">
         <div>
           <h3 id="growthBarTitle">Growth over time</h3>
-          <div class="panel-sub" id="growthBarSub">Annual, by design-option growth stage — click a translation card above to change the metric, click a stage to view it there</div>
+          <div class="panel-sub" id="growthBarSub"></div>
         </div>
       </div>
       <div class="growth-chart-wrap">
@@ -809,13 +825,13 @@
       <div class="panel-head">
         <div>
           <h3 id="growthCurveTitle">Growth curve</h3>
-          <div class="panel-sub" id="growthCurveSub">Lifetime cumulative, traced across growth stages</div>
+          <div class="panel-sub" id="growthCurveSub"></div>
         </div>
-        <div class="toggle-tabs" id="curvePartTabs" aria-label="What the growth curve adds up"
-             title="Trees grow, so their yearly figure rises and their curve bends up; planting areas have one yearly rate, so theirs is a straight line">
-          <button data-part="all" class="active">All</button>
-          <button data-part="trees">Trees</button>
-          <button data-part="areas">Planting areas</button>
+        <div class="toggle-tabs" id="growthPartTabs" role="group" aria-label="Growth charts scope"
+             title="Choose which elements both growth charts include">
+          <button type="button" data-part="all" class="active" aria-pressed="true">All</button>
+          <button type="button" data-part="trees" aria-pressed="false">Trees</button>
+          <button type="button" data-part="areas" aria-pressed="false">Planting areas</button>
         </div>
       </div>
       <div class="growth-chart-wrap">
@@ -871,12 +887,7 @@
     oxygen: 'var(--brand-300)', cost: 'var(--gold)',
   };
 
-  // The metric the two "Growth over time" / "Growth curve" panels plot — selected by clicking a
-  // KPI card, not by the Annual/Lifetime toggle: those panels always show Annual (bars) and
-  // Lifetime (curve) for whichever metric is selected, regardless of what the toggle is set to.
-  // Each metric is trees + planting areas: `treeAnnual` / `treeLifetime` read the totals, `floor`
-  // picks the planting areas' yearly figure (see floorYear). Planting areas don't grow, so their
-  // lifetime is that yearly figure × the scenario's years, as the desktop's ScenarioPerformance does.
+  // Translation cards select the metric. Both charts read the same tree and planting-area values.
   const METRICS = {
     water: {
       label: 'Avoided water run-off', unit: 'L', color: PALETTE.water,
@@ -921,11 +932,16 @@
     return { co2: floorCo2Annual(t), runoff: t.floorRunoffAvoidedAnnualM3 ?? 0, pollution: t.floorPollutionMassRemovedAnnualKg ?? 0,
       oxygen: t.floorOxygenProducedAnnualKg ?? 0, saved: t.floorCostSavedAnnual ?? 0 };
   }
-  const metricAnnual = (metric, s) => metric.treeAnnual(s.totals || {}) + metric.floor(floorYear(s));
-  // With no growth year there's no span to multiply by, so planting areas add nothing to lifetime.
-  const metricLifetime = (metric, s) => metric.treeLifetime(s.totals || {}) + metric.floor(floorYear(s)) * (s.years ?? 0);
+  function metricBreakdown(metric, scenario, isAnnual) {
+    const totals = scenario.totals || {};
+    const trees = isAnnual ? metric.treeAnnual(totals) : metric.treeLifetime(totals);
+    const annualAreas = metric.floor(floorYear(scenario));
+    // Lifetime planting-area benefits accrue at the sheet's annual rate through the selected year.
+    const areas = isAnnual ? annualAreas : annualAreas * (scenario.years ?? 0);
+    return { trees, areas, all: trees + areas };
+  }
 
-  const state = { data: null, period: 'annual', perUnit: false, speciesView: 'pie', speciesMetric: 'carbon', pollutantView: 'pie', curvePart: 'all', scenarioLabel: null, growthMetric: 'carbon', regionMapKey: null };
+  const state = { data: null, period: 'annual', perUnit: false, speciesView: 'pie', speciesMetric: 'carbon', pollutantView: 'pie', growthPart: 'all', scenarioLabel: null, growthMetric: 'carbon', regionMapKey: null };
 
   // ISO 3166-1 alpha-2 -> alpha-3, standard reference table (stable, does not change) — bridges the
   // reverse-geocoder's alpha-2 country code to geoBoundaries' alpha-3 lookup key.
@@ -1263,10 +1279,10 @@
     renderAll();
   });
 
-  $('curvePartTabs').addEventListener('click', (e) => {
+  $('growthPartTabs').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-part]');
     if (!btn || !state.data) return;
-    state.curvePart = btn.dataset.part;
+    state.growthPart = btn.dataset.part;
     renderAll();
   });
 
@@ -1296,18 +1312,12 @@
 
     // Pollutant by pollutant is trees only: planting areas' sheet rate is one total.
     const pollutants = isAnnual ? (t.pollutantsRemovedAnnual || {}) : (t.pollutantsRemovedLifetime || {});
-    // The headline cards: trees + planting areas, as the growth charts below plot them.
-    const kpi = (key) => isAnnual ? metricAnnual(METRICS[key], scenario) : metricLifetime(METRICS[key], scenario);
-    // Where a card's total comes from: trees, and planting areas (lifetime: their yearly figure × the years, as metricLifetime).
-    const split = (key) => {
-      const m = METRICS[key];
-      const areas = m.floor(floorYear(scenario));
-      return isAnnual ? { trees: m.treeAnnual(t), areas } : { trees: m.treeLifetime(t), areas: areas * (scenario.years ?? 0) };
-    };
-    renderKpis({ runoffM3: kpi('water') / 1000, co2Kg: kpi('carbon'), pollutantTotalKg: kpi('air'), oxygenKg: kpi('oxygen'),
-      costSaved: kpi('cost'), currency, co2Split: split('carbon'), oxygenSplit: split('oxygen') });
+    const benefits = (key) => metricBreakdown(METRICS[key], scenario, isAnnual);
+    const co2 = benefits('carbon'), oxygen = benefits('oxygen');
+    renderKpis({ runoffM3: benefits('water').all / 1000, co2Kg: co2.all, pollutantTotalKg: benefits('air').all, oxygenKg: oxygen.all,
+      costSaved: benefits('cost').all, currency, co2Split: co2, oxygenSplit: oxygen });
     renderGrowthBarChart(timeline(), scenario.label, currency);
-    renderGrowthCurveChart(timeline(), scenario.label, currency);
+    renderGrowthCurveChart(scenario.label, currency);
     renderLocation(d.project.location);
     renderCostDonut(isAnnual, t, currency);
     renderPollutantBars(pollutants);
@@ -1319,9 +1329,6 @@
     renderFloorTable(scenario.floorTypes || [], currency, t);
     renderNotices(t);
     renderUpkeep(t, scenario.floorTypes || [], currency, isAnnual);
-    $('growthBarSub').textContent = scenario.benefitsFromForecast
-      ? "Annual, each planted tree's i-Tree forecast for that growth year — click a translation card above to change the metric, click a stage to view it there"
-      : 'Annual, by design-option growth stage — click a translation card above to change the metric, click a stage to view it there';
     renderSite3d(scenario, isAnnual, currency);
   }
 
@@ -1404,29 +1411,22 @@
   }
 
   // ---------------- Growth-over-time (design-option scenarios) ----------------
-  // Design options here model the same planted layout at different tree ages (5/10/15/20/25 years,
-  // in this project's case) — genuinely different points in time for one site, not independent
-  // alternatives to sum. Two separate charts, not one combined chart: a horizontal bar chart for
-  // comparing each stage's Annual rate, and a line chart for the Lifetime cumulative trend shape
-  // across stages — Annual and Lifetime aren't drawn together because they're different bases (a
-  // yearly rate vs. a running total), so mixing them on one scale would be misleading, not just
-  // cluttered. Which metric is plotted is picked by clicking a KPI card above, not the Annual/
-  // Lifetime toggle — that toggle only affects the KPI cards' own displayed value.
-  function scenarioGrowthData(scenarios, selectedLabel, metricKey) {
-    const metric = METRICS[metricKey];
-    return scenarios.map(s => ({
+  const growthScope = { all: 'Trees + planting areas', trees: 'Trees', areas: 'Planting areas' };
+  const growthPeriodLabel = () => state.period === 'annual' ? 'Annual rate' : 'Lifetime cumulative';
+
+  function growthPoint(metric, s) {
+    return {
       key: s.label,
-      xLabel: s.years != null ? (s.years + ' yr') : s.label,
-      annual: metricAnnual(metric, s),
-      lifetime: metricLifetime(metric, s),
-      selected: s.label === selectedLabel,
-    }));
+      years: s.years,
+      xLabel: scenarioLabelOf(s),
+      value: metricBreakdown(metric, s, state.period === 'annual')[state.growthPart],
+    };
   }
 
-  function formatMetricValue(metric, v, currency) {
-    if (metric.unit === 'money') return money(v, currency);
+  function formatGrowthValue(metric, v, currency) {
     const digits = Math.abs(v) < 10 ? 2 : (Math.abs(v) < 100 ? 1 : 0);
-    return fixed(v, digits) + ' ' + metric.unit;
+    const value = metric.unit === 'money' ? money(v, currency) : fixed(v, digits) + ' ' + metric.unit;
+    return value + (state.period === 'annual' ? '/yr' : '');
   }
 
   function bindGrowthInteractions(host, tipSelector) {
@@ -1436,14 +1436,16 @@
     });
     host.querySelectorAll('[data-scenario]').forEach(el => {
       el.addEventListener('click', () => {
+        const wasFocused = el === document.activeElement;
         state.scenarioLabel = el.dataset.scenario;
         renderScenarioTabs();
         renderAll();
+        if (wasFocused) host.querySelector('button[aria-pressed="true"], button.current')?.focus({ preventScroll: true });
       });
     });
   }
 
-  // ---- Chart 1: horizontal bar chart (Annual magnitude per stage) ----
+  // ---- Chart 1: growth stages in the selected scenario ----
   function renderGrowthBarChart(scenarios, selectedLabel, currency) {
     const panel = $('growthBarPanel');
     if (scenarios.length <= 1) {
@@ -1454,28 +1456,24 @@
 
     const metric = METRICS[state.growthMetric];
     $('growthBarTitle').textContent = 'Growth over time — ' + metric.label;
+    const option = optionOf(currentScenario());
+    $('growthBarSub').textContent = [growthPeriodLabel(), growthScope[state.growthPart], option ?? 'Selected timeline'].join(' · ');
 
-    const data = scenarioGrowthData(scenarios, selectedLabel, state.growthMetric);
-    const max = Math.max(1e-9, ...data.map((d) => d.annual));
+    const data = scenarios.map(s => growthPoint(metric, s));
+    const max = Math.max(1e-9, ...data.map(d => d.value));
 
     const host = $('growthBarHost');
     host.innerHTML = data.map((d) => `
-      <div class="bar-row" data-scenario="${escapeAttr(d.key)}" style="cursor:pointer;${d.selected ? '' : 'opacity:.55;'}">
-        <div class="name" style="${d.selected ? 'color:var(--text-primary);font-weight:700;' : ''}">${escapeAttr(d.xLabel)}</div>
-        <div class="bar-track"><div class="bar-fill" style="width:${(d.annual / max * 100).toFixed(1)}%;background:${metric.color}"></div></div>
-        <div class="val">${formatMetricValue(metric, d.annual, currency)}</div>
-      </div>`).join('');
+      <button type="button" class="bar-row growth-bar-row" data-scenario="${escapeAttr(d.key)}" aria-pressed="${d.key === selectedLabel}">
+        <span class="name">${escapeAttr(d.xLabel)}</span>
+        <span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:${(d.value / max * 100).toFixed(1)}%;background:${metric.color}"></span></span>
+        <span class="val">${formatGrowthValue(metric, d.value, currency)}</span>
+      </button>`).join('');
 
-    host.querySelectorAll('[data-scenario]').forEach((el) => {
-      el.addEventListener('click', () => {
-        state.scenarioLabel = el.dataset.scenario;
-        renderScenarioTabs();
-        renderAll();
-      });
-    });
+    bindGrowthInteractions(host, '[data-tip]');
   }
 
-  // ---- Chart 2: line/curve chart (Lifetime cumulative trend shape across stages) ----
+  // ---- Chart 2: the same growth-stage values, across scenarios ----
   function smoothPath(points) {
     if (points.length < 2) return '';
     if (points.length === 2) return `M ${points[0][0]} ${points[0][1]} L ${points[1][0]} ${points[1][1]}`;
@@ -1499,15 +1497,7 @@
   // metric's own color, as before.
   const SCENARIO_LINE_COLORS = ['--cat-2', '--cat-3', '--cat-5', '--cat-6', '--cat-4', '--cat-8', '--cat-7'];
 
-  // The curve's lifetime: trees + planting areas, or one of them (planting areas: yearly figure × years, as metricLifetime).
-  function lifetimePart(metric, s, part) {
-    if (part === 'trees') return metric.treeLifetime(s.totals || {});
-    if (part === 'areas') return metric.floor(floorYear(s)) * (s.years ?? 0);
-    return metricLifetime(metric, s);
-  }
-
-  function growthSeries(metricKey, part = 'all') {
-    const metric = METRICS[metricKey];
+  function growthSeries(metric) {
     const options = designOptions();
     const groups = options.length
       ? options.map(option => ({ name: option, entries: state.data.scenarios.filter(s => optionOf(s) === option) }))
@@ -1521,29 +1511,29 @@
         color: !options.length ? metric.color
           : existing ? 'var(--text-muted)'
           : `var(${SCENARIO_LINE_COLORS[slot++ % SCENARIO_LINE_COLORS.length]})`,
-        points: entries.map(s => ({ key: s.label, years: s.years, xLabel: scenarioLabelOf(s), value: lifetimePart(metric, s, part) })),
+        points: entries.map(s => growthPoint(metric, s)),
       };
     });
   }
 
-  function renderGrowthCurveChart(scenarios, selectedLabel, currency) {
+  function renderGrowthCurveChart(selectedLabel, currency) {
     const panel = $('growthCurvePanel');
-    const series = growthSeries(state.growthMetric, state.curvePart).filter(s => s.points.length > 0);
+    const metric = METRICS[state.growthMetric];
+    const series = growthSeries(metric).filter(s => s.points.length > 0);
     if (!series.some(s => s.points.length > 1)) {
       panel.style.display = 'none';
       return;
     }
     panel.style.display = 'block';
 
-    const metric = METRICS[state.growthMetric];
-    const partLabel = { all: '', trees: ' · trees', areas: ' · planting areas' }[state.curvePart];
-    $('growthCurveTitle').textContent = 'Growth curve — ' + metric.label + partLabel;
-    $('growthCurveSub').textContent = (series.length > 1
-      ? 'Lifetime cumulative, one line per scenario — click a point or a scenario to view it there'
-      : 'Lifetime cumulative, traced across growth stages') +
-      (state.curvePart === 'trees' ? '. Trees grow, so each year adds more.'
-        : state.curvePart === 'areas' ? '. Planting areas have one yearly rate: a straight line.' : '');
-    [...$('curvePartTabs').children].forEach(b => b.classList.toggle('active', b.dataset.part === state.curvePart));
+    $('growthCurveTitle').textContent = 'Growth curve — ' + metric.label;
+    $('growthCurveSub').textContent = [growthPeriodLabel(), growthScope[state.growthPart],
+      series.length > 1 ? 'One line per scenario' : 'Across growth stages'].join(' · ');
+    [...$('growthPartTabs').children].forEach(b => {
+      const active = b.dataset.part === state.growthPart;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', active);
+    });
 
     const width = 640, height = 250;
     // Wider side margins than the bar chart: points sit AT the left/right edges of the plot area
@@ -1567,7 +1557,9 @@
 
     const selected = series.flatMap(s => s.points.map((p, i) => ({ s, p, i }))).find(x => x.p.key === selectedLabel);
     const current = selected ? selected.s : series[0];
-    const atSelectedYear = (s) => (selected && byYear ? s.points.find(p => p.years === selected.p.years) : null) || s.points[s.points.length - 1];
+    const atSelectedYear = (s) => selected && byYear
+      ? s.points.find(p => p.years === selected.p.years)
+      : s.points[s.points.length - 1];
 
     // The current scenario last, so it's drawn on top.
     const ordered = [...series.filter(s => s !== current), current];
@@ -1578,7 +1570,7 @@
           stroke-linecap="round" stroke-linejoin="round" opacity="${isCurrent ? 1 : 0.8}"/>` +
         s.points.map((p, i) => {
           const isSelected = selected && p.key === selected.p.key;
-          const tip = `${s.name ? escapeAttr(s.name) + ' · ' : ''}${escapeAttr(p.xLabel)} — Lifetime: ${escapeAttr(formatMetricValue(metric, p.value, currency))}`;
+          const tip = `${s.name ? escapeAttr(s.name) + ' · ' : ''}${escapeAttr(p.xLabel)} — ${growthPeriodLabel()}: ${escapeAttr(formatGrowthValue(metric, p.value, currency))}`;
           const [px, py] = [xFor(p, i), yFor(p.value)];
           return `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${isSelected ? 5 : 3.5}" fill="${s.color}" stroke="var(--surface-2)" stroke-width="2"/>
             <circle class="growth-hit" data-scenario="${escapeAttr(p.key)}" data-tip="${tip}" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="10" fill="transparent" style="cursor:pointer;"/>`;
@@ -1599,16 +1591,17 @@
       ? `<line x1="${guideX.toFixed(1)}" y1="${marginTop}" x2="${guideX.toFixed(1)}" y2="${marginTop + plotH}"
           stroke="var(--baseline)" stroke-width="1" stroke-dasharray="3 4"/>
         <text x="${guideX.toFixed(1)}" y="${(yFor(selected.p.value) - 12).toFixed(1)}" text-anchor="${guideAnchor}" fill="var(--text-primary)"
-          style="font-size:12px;font-weight:700;">${formatMetricValue(metric, selected.p.value, currency)}</text>`
+          style="font-size:12px;font-weight:700;">${formatGrowthValue(metric, selected.p.value, currency)}</text>`
       : '';
 
     // Each scenario's value at the year being viewed: click one to view it there.
     const legend = series.length > 1
       ? `<div class="growth-legend">${series.map(s => {
           const p = atSelectedYear(s);
+          if (!p) return '';
           return `<button type="button" class="${s === current ? 'current' : ''}" data-scenario="${escapeAttr(p.key)}" title="View ${escapeAttr(s.name)} at ${escapeAttr(p.xLabel)}">
             <span class="swatch${s.existing ? ' dashed' : ''}" style="border-color:${s.color}"></span>${escapeAttr(s.name)}
-            <span class="v">${formatMetricValue(metric, p.value, currency)}</span></button>`;
+            <span class="v">${formatGrowthValue(metric, p.value, currency)}</span></button>`;
         }).join('')}</div>`
       : '';
 
